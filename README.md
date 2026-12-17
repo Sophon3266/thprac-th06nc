@@ -1,4 +1,6 @@
-# thprac-th06nc
+# thprac-th06nc | Classic + New Classic
+
+This fork of [zxxsmart/thprac-th06nc](https://github.com/zxxsmart/thprac-th06nc) adds Steam TH06 Classic support and an F10 panel for misses and bombs used. Keep the `classic/` folder beside the launcher. See [build and test instructions](README_NC.md). Build locally for Classic support. The inherited Actions artifact contains the NC launcher only. Upstream release downloads below do not contain these changes.
 
 [简体中文](README_CN.md) | [日本語](README_JP.md)
 

@@ -31,23 +31,24 @@ void InitConfigDir() {
     DWORD endPos = 0;
     auto& self = CurrentPeb()->ProcessParameters->ImagePathName;
     for (USHORT i = self.Length / sizeof(wchar_t); i > 0; i--) {
-        if (self.Buffer[i] == L'\\') {
-            endPos = i + 1;
+        if (self.Buffer[i-1] == L'\\') {
+            endPos = i;
             break;
         }
     }
-    // Initialize _gConfigDir with <EXE_DIR>\\.thprac_data. Obtaining this path is needed anyways to
+    // Initialize _gConfigDir with <EXE_DIR>\\.thprac_th06_data. Obtaining this path is needed anyways to
     // at least check if it exists. Then, if something goes wrong with obtaining the %AppData%
-    // environment variable, we can fall back to using .thprac_data at no cost.
-    memcpy(_gConfigDir, self.Buffer, endPos * sizeof(wchar_t));
-    memcpy(_gConfigDir + endPos, SIZED(L".thprac_data\\"));
-    _gConfigDirLen = endPos + t_strlen(L".thprac_data\\");
+    // environment variable, we can fall back to using .thprac_th06_data at no cost.
+    constexpr wchar_t local[] = L".thprac_th06_data\\";
+    _gConfigDirLen = 0;
+    _gConfigDir[0] = 0;
+    if (endPos && endPos + _countof(local) <= _countof(_gConfigDir)) {
+        memcpy(_gConfigDir, self.Buffer, endPos * sizeof(wchar_t));
+        memcpy(_gConfigDir + endPos, local, sizeof(local));
+        _gConfigDirLen = endPos + _countof(local) - 1;
+    }
 
-    GetEnvironmentVariableW(L"AppData", nullptr, 0);
-    DWORD code = GetLastError();
-
-    // Cannot obtain AppData environment variable at all, use .thprac_data as data directory
-    if (code) {
+    if (!GetEnvironmentVariableW(L"AppData", nullptr, 0)) {
         force_local_dir:
         if (!CreateDirectoryW(_gConfigDir, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
             // Complete failure to find a suitable data directory. Proceeding with no data directory
@@ -56,15 +57,17 @@ void InitConfigDir() {
             _gConfigDirLen = 0;
         }
     }
-    // AppData environment variable exists, and .thprac_data has undesirable attributes
+    // AppData environment variable exists, and .thprac_th06_data has undesirable attributes
     else if (BadDirectoryAttributes(GetFileAttributesW(_gConfigDir))) {
         wchar_t appdataDir[MAX_PATH + 1];
         int appdataLen = GetEnvironmentVariableW(L"AppData", appdataDir, MAX_PATH);
-        if (BadDirectoryAttributes(GetFileAttributesW(appdataDir))) {
+        if (appdataLen <= 0 || appdataLen >= MAX_PATH ||
+            appdataLen + 1 + _countof(L"thprac\\") > _countof(appdataDir) ||
+            BadDirectoryAttributes(GetFileAttributesW(appdataDir))) {
             goto force_local_dir;
         }
 
-        if (appdataDir[appdataLen] != L'\\') {
+        if (appdataDir[appdataLen-1] != L'\\') {
             appdataDir[appdataLen++] = L'\\';
         }
         
@@ -80,7 +83,7 @@ void InitConfigDir() {
         _gConfigDir[_gConfigDirLen] = 0;
         _gIsLocalConfigDir = false;
     }
-    // else case: .thprac_data exists and is a directory. If that is the case, do nothing.
+    // else case: .thprac_th06_data exists and is a directory. If that is the case, do nothing.
     // No log statements can be made here because this runs before log_init
 }
 

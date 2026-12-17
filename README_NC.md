@@ -1,3 +1,11 @@
+## TH06 Classic + NC fork
+
+基于 [zxxsmart/thprac-th06nc](https://github.com/zxxsmart/thprac-th06nc) 的非官方分支。保留启动器同目录的 `classic/` 文件夹，内含 Classic 所需的两个组件。仅支持通过版本校验的游戏文件。F10 切换右侧统计，仅显示 Miss 和已用 Bomb。Backspace 切换快捷键面板。辅助功能仅建议用于离线练习。
+
+使用 `./build.ps1 -SingleFile` 构建，输出位于 `build/single/`。运行 `build/x64/bin/Release/classic_test.exe` 可执行模拟测试，可选参数依次为支持的 Classic EXE 和应拒绝的其他 EXE。模拟测试不覆盖实际游戏渲染。
+
+以下为上游说明，单文件分发说明仅适用于 NC。
+
 # thprac-th06nc 1.1.2：红魔乡新典非官方分支
 
 [thprac 的非官方分支](https://github.com/zxxsmart/thprac-th06nc)，基于 [touhouworldcup/thprac](https://github.com/touhouworldcup/thprac) 2.3.1.1。新典的启动入口、选段设置和暂停菜单均接入现有 thprac；其他游戏使用原有模块。

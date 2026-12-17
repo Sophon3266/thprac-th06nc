@@ -1,3 +1,4 @@
+#include "thprac_cfg.h"
 #include "thprac_launcher.h"
 
 #include "thprac_load_exe.h"
@@ -447,7 +448,7 @@ static void InitLauncherGame(LauncherState* state, LauncherGame* game, yyjson_va
                 state->loadRescanNeeded = true;
                 log_printf("Warning: instance %s has no version number...\r\n", path);
             }
-            else if ((game->versions + ver_off) >= (game->versions + game->ver_count)) {
+            else if (ver_off >= game->ver_count) {
                 state->loadRescanNeeded = true;
                 log_printf("Warning: instance %s specifies invalid version number\r\n", path);
                 ver_off = 0xFF;
@@ -456,6 +457,10 @@ static void InitLauncherGame(LauncherState* state, LauncherGame* game, yyjson_va
             ver_off = 0;
         }
 
+        if(ver_off>=game->ver_count && type!=TYPE_THCRAP){
+            free((void*)path);free((void*)name);
+            continue;
+        }
         ver = game->versions + ver_off;
         bool apply_thprac = false;
         if (ver->initFunc || game->id == ID_TH06NC) {
@@ -659,9 +664,14 @@ static unsigned int CountAllInstances() {
     return ret;
 }
 
-static std::wstring NCInstallDirectory() {
+static std::wstring Steam06Directory(bool classic=false) {
     // Steam registers the actual library location, which may be on any drive.
-    constexpr auto key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 4659620";
+    const auto key = classic ? L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 4924840" : L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 4659620";
+    const wchar_t* exe=classic?L"\\th06c.exe":L"\\th06nc.exe";
+    auto valid=[&](const std::wstring& dir){
+        auto attr=GetFileAttributesW((dir+exe).c_str());
+        return attr!=INVALID_FILE_ATTRIBUTES && !(attr&FILE_ATTRIBUTE_DIRECTORY);
+    };
     for (REGSAM view : { KEY_WOW64_64KEY, KEY_WOW64_32KEY }) {
         HKEY installed{};
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0, KEY_QUERY_VALUE | view, &installed) != ERROR_SUCCESS) continue;
@@ -671,8 +681,16 @@ static std::wstring NCInstallDirectory() {
         RegCloseKey(installed);
         if (result == ERROR_SUCCESS && type == REG_SZ) {
             DWORD attributes = GetFileAttributesW(path);
-            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) return path;
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) && valid(path)) return path;
         }
+    }
+    for(wchar_t letter=L'C';letter<=L'Z';++letter){
+        std::wstring dir(1,letter);
+        dir+=L":\\";
+        if(GetDriveTypeW(dir.c_str())!=DRIVE_FIXED)continue;
+        dir+=L"SteamLibrary\\steamapps\\common\\";
+        dir+=classic?L"th06c":L"th06nc";
+        if(valid(dir))return dir;
     }
     return {};
 }
@@ -800,7 +818,7 @@ static bool DetailsPage(LauncherState* state) {
     if (inst->type != TYPE_THCRAP) {
         if (ImGui::Button(S(THPRAC_GAMES_OPEN_FOLDER))) {
             std::wstring pathW;
-            if (game->id == ID_TH06NC) pathW = NCInstallDirectory();
+            if (game->id == ID_TH06NC) pathW = Steam06Directory();
             else {
                 pathW = utf8_to_utf16(inst->path);
                 size_t idx = pathW.rfind(L"\\");
@@ -1483,6 +1501,71 @@ static void GameRightClickMenu(LauncherState* state, LauncherGame* game) {
     }
 }
 
+static bool classicDetails=false;
+static const char* ClassicName(){
+    const auto locale=Gui::LocaleGet();
+    return locale==0?"TH06C 东方红魔乡：原典　～ the Embodiment of Scarlet Devil.":
+        locale==2?"TH06C 東方紅魔郷：原典　～ the Embodiment of Scarlet Devil.":"TH06C Touhou Koumakyou: Classic";
+}
+static void LaunchClassic(bool apply){
+    if(!apply){
+        if((INT_PTR)ShellExecuteW(nullptr,L"open",L"steam://rungameid/4924840",nullptr,nullptr,SW_SHOW)<=32)
+            MessageBoxW(nullptr,L"Steam launch failed.",L"thprac",MB_ICONERROR);
+        return;
+    }
+            wchar_t self[32768]{};
+            GetModuleFileNameW(nullptr,self,32768);
+            std::wstring helper(self);
+            helper.resize(helper.find_last_of(L"\\/")+1);
+            helper+=L"classic\\thprac_classic64.exe";
+            if((INT_PTR)ShellExecuteW(nullptr,L"open",helper.c_str(),L"--steam",nullptr,SW_SHOWNOACTIVATE)<=32)
+                MessageBoxW(nullptr,L"Cannot launch classic\\thprac_classic64.exe",L"thprac",MB_ICONERROR);
+}
+static void ClassicView(bool details){
+    static const auto folder=Steam06Directory(true);
+    static const auto file=std::wstring(_gConfigDir)+L"classic.ini";
+    static bool apply=GetPrivateProfileIntW(L"Classic",L"Practice",1,file.c_str())!=0;
+    static bool direct=GetPrivateProfileIntW(L"Classic",L"Direct",0,file.c_str())!=0;
+    if(folder.empty())return;
+    if(!details){
+        ImGui::Separator();
+        if(ImGui::Selectable(ClassicName())){
+            if(direct)LaunchClassic(apply);else classicDetails=true;
+        }
+        if(ImGui::BeginPopupContextItem("##classic_actions")){
+            if(ImGui::MenuItem(Gui::LocaleGet()==0?"启动选项":"Launch options"))classicDetails=true;
+            if(ImGui::MenuItem(S(THPRAC_GAMES_OPEN_FOLDER)))
+                ShellExecuteW(nullptr,L"open",folder.c_str(),nullptr,nullptr,SW_SHOW);
+            ImGui::EndPopup();
+        }
+        return;
+    }
+    if(ImGui::Button(S(TH_BACK)))classicDetails=false;
+    ImGui::SameLine();
+    Gui::TextCentered(ClassicName(),ImGui::GetWindowWidth());
+    ImGui::Separator();
+    ImGui::TextUnformatted(S(THPRAC_GAMES_SELECT_VER));
+    ImGui::BeginChild("##classic_table",{0,ImGui::GetWindowHeight()*0.35f},true);
+    if(ImGui::BeginTable("instances_table",3,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_BordersOuterH|ImGuiTableFlags_BordersInnerV)){
+        ImGui::TableSetupColumn("",ImGuiTableColumnFlags_WidthFixed,196.0f);
+        ImGui::TableSetupColumn("",ImGuiTableColumnFlags_WidthFixed,99.0f);
+        ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
+        ImGui::Selectable("Steam - th06c",true,ImGuiSelectableFlags_SpanAllColumns);
+        ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted("Steam");
+        ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted("steam://rungameid/4924840");
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+    if(ImGui::Button(S(THPRAC_GAMES_OPEN_FOLDER)))ShellExecuteW(nullptr,L"open",folder.c_str(),nullptr,nullptr,SW_SHOW);
+    if(ImGui::Checkbox(S(THPRAC_GAMES_APPLY_THPRAC),&apply))
+        WritePrivateProfileStringW(L"Classic",L"Practice",apply?L"1":L"0",file.c_str());
+    ImGui::SameLine();
+    if(ImGui::Checkbox(S(THPRAC_GAMES_DEFAULT_LAUNCH),&direct))
+        WritePrivateProfileStringW(L"Classic",L"Direct",direct?L"1":L"0",file.c_str());
+    ImGui::SameLine();Gui::HelpMarker(S(THPRAC_GAMES_DEFAULT_LAUNCH_DESC));
+    if(LargeBottomButton(S(THPRAC_GAMES_LAUNCH_GAME),64.0f))LaunchClassic(apply);
+}
+
 static inline void GamesList(LauncherState* state, LauncherGame* games_param, size_t count) {
     for (size_t i = 0; i < count; i++) {
         auto& game = games_param[i];
@@ -1514,6 +1597,7 @@ static inline void GamesList(LauncherState* state, LauncherGame* games_param, si
         if (!game.instances) {
             ImGui::EndDisabled();
         }
+        if(game.id==ID_TH06)ClassicView(false);
     }
 }
 
@@ -1829,6 +1913,7 @@ void LauncherGamesMain(LauncherState* state) {
         ImGui::EndPopup();
     }
 
+    if(classicDetails){ClassicView(true);return;}
     if (state->selectedGame) {
         state->selectedGame = DetailsPage(state) ? state->selectedGame : nullptr;
         return;

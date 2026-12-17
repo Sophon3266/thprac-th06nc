@@ -15,6 +15,10 @@ using CalcCallback = int64_t(*)(uint32_t*);
 CalcCallback originalCalc{};
 Settings config{}, requested{}, initialConfig{}; Status status{};
 std::atomic<int> language{1};
+// Ordinary play never owns practice stage selection, pause, replay or retry.
+bool ordinaryRun=false;
+uint32_t ordinaryFlags=0;
+int ordinaryFps=0;
 bool active=false, playback=false, armed=false;
 uint32_t resourceLocks=0;
 int lockedLives=0,lockedBombs=0,lockedPower=0;
@@ -150,10 +154,12 @@ void hotkeys() {
     static bool last[256]{};bool pressed[256]{};
     for(int key=0;key<256;++key){bool down=(GetAsyncKeyState(key)&0x8000)!=0;pressed[key]=down&&!last[key]&&owner==GetCurrentProcessId();last[key]=down;}
     uint32_t toggle=0;for(int i=0;i<6;++i)if(pressed[VK_F1+i])toggle|=1u<<i;
-    if(pressed[VK_F7])toggle|=KeepBgm;
+    if(!ordinaryRun&&pressed[VK_F7])toggle|=KeepBgm;
     bool restart=pressed['R']&&(GetAsyncKeyState(VK_ESCAPE)&0x8000);
     if(pressed[VK_BACK])ToggleQuickMenu();
+    if(pressed[VK_F10])ToggleRunInfo();
     if(pressed[VK_F11])ToggleAdvancedMenu();
+    if(ordinaryRun){ordinaryFlags^=toggle;return;}
     if((toggle||restart)&&!playback){auto lock=WaitForSingleObject(mutex,0);if(lock==WAIT_OBJECT_0||lock==WAIT_ABANDONED){
       shared->settings.flags^=toggle;if(restart)++shared->settings.restart;requested=shared->settings;ReleaseMutex(mutex);}}
 
@@ -171,11 +177,11 @@ int64_t supervisor(void* p){
     // Retry temporarily sets nextState to zero before registering GameInit.
     // Remember ownership before the native teardown consumes that transition.
     if(active && mem<int>(Rva::CurrentState)==2 && mem<int>(Rva::NextState)==12)retryPending=true;
-    bool inPractice=active && mem<int>(Rva::CurrentState)==2 && mem<int>(Rva::NextState)==2;
+    bool inPractice=(active||ordinaryRun) && mem<int>(Rva::CurrentState)==2 && mem<int>(Rva::NextState)==2;
     if(inPractice){
         hotkeys();
         if(!speedOwned){originalFps=mem<double>(Rva::Fps);speedOwned=true;}
-        speed(requested.enabled?requested.fps:originalFps);
+        speed(ordinaryRun?(ordinaryFps?ordinaryFps:originalFps):(requested.enabled?requested.fps:originalFps));
     } else if(speedOwned){speed(originalFps);speedOwned=false;}
     return originalSupervisor(p);
 }
@@ -194,8 +200,9 @@ void restoreResourceLocks() {
     if(resourceLocks&InfiniteBombs)mem<int8_t>(Simulation().Bombs)=int8_t(lockedBombs);
     if(resourceLocks&InfinitePower)mem<int16_t>(Simulation().Power)=int16_t(lockedPower);
 }
+uint32_t assistFlags(){return ordinaryRun?ordinaryFlags:(active&&config.enabled?config.flags:0);}
 void updateResourceLocks() {
-    uint32_t next=active&&config.enabled?config.flags&(InfiniteLives|InfiniteBombs|InfinitePower):0;
+    uint32_t next=assistFlags()&(InfiniteLives|InfiniteBombs|InfinitePower);
     uint32_t rising=next&~resourceLocks;
     if(rising&InfiniteLives)lockedLives=mem<int8_t>(Simulation().Lives);
     if(rising&InfiniteBombs)lockedBombs=mem<int8_t>(Simulation().Bombs);
@@ -244,6 +251,9 @@ int64_t init(void* p) {
     initializingPractice=active;
     auto result=callbacks().init(p);
     initializingPractice=false;
+    ordinaryRun=result==0 && !active && !playback && !mem<uint8_t>(Simulation().Replay)
+        && !mem<uint8_t>(Simulation().Practice) && !mem<uint8_t>(Simulation().SpellPractice);
+    if(!ordinaryRun){ordinaryFlags=0;ordinaryFps=0;}
     if(active && result==0) {
         if(!(config.flags&CustomRank))config.rank=mem<int>(Simulation().Rank);
         initialConfig=config;
@@ -348,11 +358,11 @@ int64_t update(void* p) {
     return result;
 }
 int64_t player(void* p) {
-    bool enabled=active&&config.enabled;
-    if(enabled&&(config.flags&Invincible) && (field<uint8_t>(p,0x7898)==0||field<uint8_t>(p,0x7898)==3)) {
+    const auto aids=assistFlags();
+    if((aids&Invincible) && (field<uint8_t>(p,0x7898)==0||field<uint8_t>(p,0x7898)==3)) {
         field<uint8_t>(p,0x7898)=3;field<int>(p,0x7858)=2;
     }
-    if(enabled&&(config.flags&AutoBomb)&&field<uint8_t>(p,0x7898)==2&&mem<int8_t>(Simulation().Bombs)>0) {
+    if((aids&AutoBomb)&&field<uint8_t>(p,0x7898)==2&&mem<int8_t>(Simulation().Bombs)>0) {
         mem<uint16_t>(Simulation().PlayerInput)|=2;mem<uint16_t>(Simulation().PreviousPlayerInput)&=~2;
     }
     // Let a locked last life take the normal miss/respawn path, without letting
@@ -364,7 +374,7 @@ int64_t player(void* p) {
 }
 int64_t enemy(void* p) {
     // Timer locking is applied around the actual enemy callback, on the game thread.
-    int timers[256]{};int timelineBefore=mem<int>(Simulation().TimelineFrame);bool locked=active&&config.enabled&&(config.flags&TimeLock);
+    int timers[256]{};int timelineBefore=mem<int>(Simulation().TimelineFrame);bool locked=(assistFlags()&TimeLock)!=0;
     if(locked)for(int i=0;i<256;i++)timers[i]=field<int>(p,8+i*0x10b0+4);
     auto result=callbacks().enemy(p);
     if(locked)for(int i=0;i<256;i++) {
@@ -446,7 +456,7 @@ int64_t menu(void* p) {
     }
     if(field<int>(p,Rva::menu.state)==3) {
         armed=false;confirmNativePractice=false;
-        active=false;retryPending=false;
+        active=false;retryPending=false;ordinaryRun=false;ordinaryFlags=0;ordinaryFps=0;resourceLocks=0;
         if(speedOwned){speed(originalFps);speedOwned=false;}
     }
     return originalMenu(p);
@@ -524,8 +534,10 @@ int GameShot(){return mem<uint8_t>(Simulation().Character)*2+mem<uint8_t>(Simula
 int MenuShot(){
     return Rva::sessionDescriptor ? mem<int>(Rva::HostCharacter)*2+mem<int>(Rva::HostShot) : GameShot();
 }
-bool PracticeActive(){return active && mem<int>(Rva::CurrentState)==2 && mem<int>(Rva::NextState)==2;}
-uint32_t PracticeFlags(){return playback?config.flags:requested.flags;}
+RunInfo GetRunInfo(){return {status.misses,status.bombsUsed,status.lives,status.bombs,status.power};}
+bool StartAssist(){return ordinaryRun;}
+bool PracticeActive(){return (active||ordinaryRun) && mem<int>(Rva::CurrentState)==2 && mem<int>(Rva::NextState)==2;}
+uint32_t PracticeFlags(){if(ordinaryRun)return ordinaryFlags;return playback?config.flags:requested.flags;}
 int PracticeLanguage(){return language.load(std::memory_order_relaxed);}
 void ChangeRequested(void(*change)(Settings&)) {
     if(!active||playback)return;
@@ -533,8 +545,9 @@ void ChangeRequested(void(*change)(Settings&)) {
     if(lock==WAIT_OBJECT_0||lock==WAIT_ABANDONED){change(shared->settings);requested=shared->settings;ReleaseMutex(mutex);}
 }
 void RequestPracticeRestart(){ChangeRequested([](Settings& s){++s.restart;});}
-int PracticeFps(){return requested.fps;}
+int PracticeFps(){return ordinaryRun?(ordinaryFps?ordinaryFps:int(originalFps)):requested.fps;}
 void SetPracticeFps(int fps) {
+    if(ordinaryRun){ordinaryFps=std::clamp(fps,30,240);return;}
     if(!active||playback)return;
     auto lock=WaitForSingleObject(mutex,100);
     if(lock==WAIT_OBJECT_0||lock==WAIT_ABANDONED){shared->settings.fps=std::clamp(fps,30,240);requested=shared->settings;ReleaseMutex(mutex);}

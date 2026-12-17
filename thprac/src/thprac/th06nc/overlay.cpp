@@ -35,6 +35,7 @@ const char** SectionNames(int difficulty) {
 #include "practice_ui.inl"
 THGuiPrac& PracticeUi();
 #include "pause_ui.inl"
+static bool runInfo=false;
 class THOverlay : public Gui::GameGuiWnd {
 public:
     THOverlay() {
@@ -46,10 +47,26 @@ public:
     void OnContentUpdate() override {
         const th_glossary_t labels[]={TH_MUTEKI,TH_INFLIVES,TH_INFBOMBS,TH_INFPOWER,TH_TIMELOCK,TH_AUTOBOMB,TH_EL_BGM};
         const uint32_t masks[]={1,2,4,8,16,32,128};
-        for(int i=0;i<7;++i) {
+        if(StartAssist())ImGui::TextUnformatted("START | ASSIST");
+        for(int i=0;i<(StartAssist()?6:7);++i) {
             if(PracticeFlags()&masks[i])ImGui::TextColored({0,1,0,1},"[F%d: %s]",i+1,S(labels[i]));
             else ImGui::Text("F%d: %s",i+1,S(labels[i]));
         }
+        const bool zh=Gui::LocaleGet()==LOCALE_ZH_CN;
+        const char* more=zh?"F10: 更多游戏信息":"F10: More info";
+        if(!runInfo){ImGui::TextUnformatted(more);return;}
+        ImGui::TextColored({0,1,0,1},"[%s]",more);
+        const auto display=ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos({display.x*0.97f,display.y*0.4f},ImGuiCond_Always,{1,0});
+        ImGui::SetNextWindowBgAlpha(0.82f);
+        if(ImGui::Begin("##TH06Stats",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|
+            ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoFocusOnAppearing)){
+            const auto stats=GetRunInfo();
+            const float column=ImGui::GetFontSize()*6;
+            ImGui::TextUnformatted("Miss");ImGui::SameLine(column);ImGui::Text("%d",stats.misses);
+            ImGui::TextUnformatted(zh?"已用 Bomb":"Bomb used");ImGui::SameLine(column);ImGui::Text("%d",stats.used);
+        }
+        ImGui::End();
     }
 };
 class THAdvanced : public Gui::GameGuiWnd {
@@ -108,7 +125,7 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* swap, UINT interval, UINT flag
         previousDisplayState=displayState;
     }
     bool displayNotice=displayState==DisplayState::Unavailable && GetTickCount64()<displayNoticeUntil;
-    if(!PracticeActive()){quickWanted=false;advancedWanted=false;pauseWanted=false;}
+    if(!PracticeActive()){runInfo=false;quickWanted=false;advancedWanted=false;pauseWanted=false;}
     if (!wanted && !opened && !quickWanted && !advancedWanted && !pauseWanted && !inputHooked && !displayNotice) return PresentFrame(swap, interval, flags);
     DXGI_SWAP_CHAIN_DESC desc{};
     if (FAILED(swap->GetDesc(&desc))) return PresentFrame(swap, interval, flags);
@@ -270,6 +287,7 @@ void OpenPractice() { wanted = true; action = 0; }
 void ClosePractice() { wanted = false; }
 bool PracticeIsOpen() { return wanted || opened; }
 int TakePracticeAction() { int result = action; action = 0; return result; }
+void ToggleRunInfo(){if(PracticeActive()&&!NumericInputActive()){runInfo=!quickWanted||!runInfo;quickWanted=true;}}
 void ToggleQuickMenu(){if(PracticeActive()&&!NumericInputActive())quickWanted=!quickWanted;}
 void ToggleAdvancedMenu(){if(PracticeActive())advancedWanted=!advancedWanted;}
 bool InstallOverlay(bool lowLatency)

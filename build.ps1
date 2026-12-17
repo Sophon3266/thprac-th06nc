@@ -28,12 +28,19 @@ if errorlevel 1 exit /b 1
     if ($LASTEXITCODE) { throw 'CMake configuration failed.' }
     & "$vs\MSBuild\Current\Bin\MSBuild.exe" "$build\x64\ALL_BUILD.vcxproj" /p:Configuration=Release /p:Platform=x64 /m:1 /v:minimal
     if ($LASTEXITCODE) { throw 'The x64 module build failed.' }
+    & "$build\x64\bin\Release\classic_test.exe"
+    if ($LASTEXITCODE) { throw 'Classic regression tests failed.' }
 }
 $package = Join-Path $build 'thprac-nc'
 New-Item -ItemType Directory -Force -Path $package | Out-Null
 Copy-Item -LiteralPath "$build\win32\thprac.exe" -Destination $package
 foreach ($name in 'thprac_bridge64.exe','thprac_th06nc.dll','freetype.dll') {
     Copy-Item -LiteralPath "$build\x64\bin\Release\$name" -Destination $package
+}
+$classic = Join-Path $package 'classic'
+New-Item -ItemType Directory -Force -Path $classic | Out-Null
+foreach ($name in 'thprac_classic64.exe','thprac_th06c.dll') {
+    Copy-Item -LiteralPath "$build\x64\bin\Release\$name" -Destination $classic
 }
 foreach ($name in 'README_NC.md','LICENCE','THIRD_PARTY_NOTICES.txt') {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination $package
@@ -44,9 +51,11 @@ Copy-Item -LiteralPath "$root\thprac\src\3rdParties\FreeType\LICENSE.TXT" -Desti
 Copy-Item -LiteralPath "$root\thprac\src\3rdParties\FreeType\FTL.TXT" -Destination "$licenses\FreeType-FTL.txt"
 Copy-Item -LiteralPath "$root\thprac\src\3rdParties\MinHook\LICENSE.txt" -Destination "$licenses\MinHook.txt"
 Copy-Item -LiteralPath "$root\thprac\src\3rdParties\ImGui\LICENSE.txt" -Destination "$licenses\ImGui.txt"
-Get-ChildItem -LiteralPath $package -File | Where-Object Name -ne 'SHA256.json' | Get-FileHash -Algorithm SHA256 | Select-Object Hash,@{n='File';e={Split-Path $_.Path -Leaf}} | ConvertTo-Json | Set-Content -Encoding UTF8 "$package\SHA256.json"
+Get-ChildItem -LiteralPath $package,$classic -File | Where-Object Name -ne 'SHA256.json' | Get-FileHash -Algorithm SHA256 | Select-Object Hash,@{n='File';e={$_.Path.Substring($package.Length+1)}} | ConvertTo-Json | Set-Content -Encoding UTF8 "$package\SHA256.json"
 Write-Host "Built: $package\thprac.exe"
 if ($SingleFile) {
+    New-Item -ItemType Directory -Force -Path "$build\single" | Out-Null
+    Copy-Item -LiteralPath $classic -Destination "$build\single" -Recurse -Force
     & $Python "$root\tools\package_nc_single.py" --launcher "$package\thprac.exe" --payload-dir $package --output "$build\single\thprac-th06nc.exe"
     if ($LASTEXITCODE) { throw 'Single-file packaging failed.' }
 }
